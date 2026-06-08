@@ -1,0 +1,133 @@
+version: '3.8'
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Docker Compose - Microservice Login Application
+# Services: nginx (load balancer) | app1, app2 (Node.js) | db (MySQL)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Load Balancer (Nginx) ───────────────────────────────────────────────────
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    container_name: microauth_nginx
+    ports:
+      - "8080:80"
+    depends_on:
+      app1:
+        condition: service_healthy
+      app2:
+        condition: service_healthy
+    networks:
+      - app_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/nginx-health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Web App Instance 1 ──────────────────────────────────────────────────────
+  app1:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: microauth_app1
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_USER=appuser
+      - DB_PASSWORD=apppassword
+      - DB_NAME=logindb
+      - SESSION_SECRET=microauth-super-secret-key-2024-instance1
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+
+  # ── Web App Instance 2 ──────────────────────────────────────────────────────
+  app2:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: microauth_app2
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_USER=appuser
+      - DB_PASSWORD=apppassword
+      - DB_NAME=logindb
+      - SESSION_SECRET=microauth-super-secret-key-2024-instance2
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+
+  # ── Database (MySQL) ────────────────────────────────────────────────────────
+  db:
+    image: mysql:8.0
+    container_name: microauth_db
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: logindb
+      MYSQL_USER: appuser
+      MYSQL_PASSWORD: apppassword
+    ports:
+      - "3307:3306"          # Expose ke host pada port 3307 (hindari konflik)
+    volumes:
+      - mysql_data:/var/lib/mysql          # Persistent data volume
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql  # Init script
+    networks:
+      - app_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "appuser", "-papppassword"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Volumes - Persistent storage
+# ─────────────────────────────────────────────────────────────────────────────
+volumes:
+  mysql_data:
+    name: microauth_mysql_data
+    driver: local
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Networks - Custom bridge network
+# ─────────────────────────────────────────────────────────────────────────────
+networks:
+  app_network:
+    name: microauth_network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16
